@@ -9,6 +9,7 @@ trees/job*
 *.log
 *.pdf
 *.png
+*.svg
 *.out
 *.err
 *.csh

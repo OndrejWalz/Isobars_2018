@@ -1,0 +1,2 @@
+# towers with a swapped period (pSwapped 0.05, switchPenalty 10.0, minPeriodPairs 8; mean f of all towers 0.000)
+# towerID f nPairs dEta dPhi partner pair nPeriods  periods [from - to] (run index; (>=x) / (<=x): edge uncertain up to x)

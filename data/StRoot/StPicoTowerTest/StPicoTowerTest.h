@@ -125,6 +125,17 @@ class StPicoTowerTest : public StMaker
     TH2D *hRunIst;
     TH2D *hRunSsd;
 
+    TH2D* MapSwap_RunID_NAll_TowerID;
+    TH2D* MapSwap_RunID_NMatch_TowerID;
+    TH2F* Swap_DEta_TowerID;
+    TH2F* Swap_DPhi_TowerID;
+    TH2F* Swap_DEtaOff_TowerID;
+    TH2F* Swap_DPhiOff_TowerID;
+
+    
+    TH1D* hVzAll;                    // Vz of all events (before isGoodEvent)
+    TH1D* hVz;                       // Vz of the accepted events (after isGoodEvent)
+
 
     ClassDef(StPicoTowerTest, 1)
 

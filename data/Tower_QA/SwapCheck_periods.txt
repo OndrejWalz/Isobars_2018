@@ -1,0 +1,3 @@
+# one line per swapped period: swapped from a run in [fromLo, fromHi] until a run in [toLo, toHi]
+# (Lo and Hi differ only where the runs next to the edge have no tower-track pairs)
+# towerID partner pair fromRunLo fromRunHi toRunLo toRunHi   fromIdxLo fromIdxHi toIdxLo toIdxHi  fInside nPairsInside

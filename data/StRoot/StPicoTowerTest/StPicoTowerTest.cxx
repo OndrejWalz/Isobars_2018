@@ -19,6 +19,8 @@
 #include "StPicoTowerTest.h"
 #include "StPicoEvent/StPicoBTofPidTraits.h"
 #include "StPicoEvent/StPicoBTowHit.h"
+#include "TVector2.h"
+#include "TVector3.h"
 #include "StCuts.h"
 
 #include "TSystem.h"
@@ -58,6 +60,15 @@ using namespace std;
 // >>> EDIT THIS: absolute path of the run list (one run number per line) <<<
 // Used when $RUNLIST is not set. Find it with:  find /pwg/walz -iname 'isobars_2018.txt'
 static const char* const kRunListPath = "/gpfs/mnt/gpfs01/star/pwg/walz/Isobars2018/data/Isobars_2018.txt";
+//-------------------------------------
+// Swapped-tower check (Run14 method, analysed by SwapCheck.C): for every tower with E > kSwapEmin take the
+// closest good global track with pT > kSwapPtMin, projected to the BEMC. A correctly mapped tower sees it at
+// (Delta eta, Delta phi) ~ (0, 0); a swapped tower sees it displaced by the distance to its partner.
+static const double kSwapEmin     = 3.2;      // tower energy [GeV]
+static const double kSwapPtMin    = 6.0;      // global track pT [GeV/c]
+static const double kSwapRadius   = 225.405;  // track projection radius [cm] (BEMC front face)
+static const double kSwapMaxDR    = 0.6;      // closest track must be within this Delta R (keep > the expected swap distance)
+static const double kSwapMatchCut = 0.03;     // matched: |Delta eta| and |Delta phi| below this (tower = 0.05 x 0.05)
 //-------------------------------------
 
 ClassImp(StPicoTowerTest)
@@ -103,7 +114,17 @@ Int_t StPicoTowerTest::Init()
   MapTower_RunID_Energy_TowerID = new TH2D("MapTower_RunID_Energy_TowerID","MapTower_RunID_Energy_TowerID_ET;runIndex;towerID", nRuns+1,0,nRuns+1,4800,0,4800);
   MapTower_RunID_Energy_TowerID_energy = new TH2D("MapTower_RunID_Energy_TowerID_energy","MapTower_RunID_Energy_TowerID_energy;runIndex;towerID", nRuns+1,0,nRuns+1,4800,0,4800);
   MapTower_RunID_NEvents = new TH1D("MapTower_RunID_NEvents", "MapTower_RunID_NEvents", nRuns+1,0,nRuns+1);
+
+  // swapped-tower check (same axes as MapTower_*: bin r+1 = run index r, bin t = tower soft ID t)
+  MapSwap_RunID_NAll_TowerID   = new TH2D("MapSwap_RunID_NAll_TowerID", "tower-track pairs;runIndex;towerID", nRuns+1,0,nRuns+1,4800,0,4800);
+  MapSwap_RunID_NMatch_TowerID = new TH2D("MapSwap_RunID_NMatch_TowerID", "matched tower-track pairs;runIndex;towerID", nRuns+1,0,nRuns+1,4800,0,4800);
+  Swap_DEta_TowerID    = new TH2F("Swap_DEta_TowerID", "closest track;towerID;#Delta#eta (track - tower)", 4800,0,4800,120,-kSwapMaxDR,kSwapMaxDR);
+  Swap_DPhi_TowerID    = new TH2F("Swap_DPhi_TowerID", "closest track;towerID;#Delta#phi (track - tower)", 4800,0,4800,120,-kSwapMaxDR,kSwapMaxDR);
+  Swap_DEtaOff_TowerID = new TH2F("Swap_DEtaOff_TowerID", "closest track, not matched;towerID;#Delta#eta (track - tower)", 4800,0,4800,120,-kSwapMaxDR,kSwapMaxDR);
+  Swap_DPhiOff_TowerID = new TH2F("Swap_DPhiOff_TowerID", "closest track, not matched;towerID;#Delta#phi (track - tower)", 4800,0,4800,120,-kSwapMaxDR,kSwapMaxDR);
   vtxr = new TH2D("vtxr",";PVtx.x() [cm]; PVtx.y() [cm]",100,-3,3,100,-3,3);
+  hVzAll = new TH1D("hVzAll", "V_{z} of all events (before trigger and vertex cuts);V_{z} [cm];events", 400,-200,200);
+  hVz    = new TH1D("hVz",    "V_{z} of the accepted events (after isGoodEvent);V_{z} [cm];events", 400,-200,200);
 
   hRunPxl1 = new TH2D("hRunPxl1", "hRunPxl1", nRuns+1,0,nRuns+1,1500,0,1500);
   hRunPxl2 = new TH2D("hRunPxl2", "hRunPxl2", nRuns+1,0,nRuns+1,1500,0,1500);
@@ -141,10 +162,18 @@ Int_t StPicoTowerTest::Finish()
   mOutputFile->cd();
 
   vtxr->Write();
+  hVzAll->Write();
+  hVz->Write();
   MapTower_RunID_NHits_TowerID->Write();
   MapTower_RunID_Energy_TowerID->Write();
   MapTower_RunID_Energy_TowerID_energy->Write();
   MapTower_RunID_NEvents->Write();
+  MapSwap_RunID_NAll_TowerID->Write();
+  MapSwap_RunID_NMatch_TowerID->Write();
+  Swap_DEta_TowerID->Write();
+  Swap_DPhi_TowerID->Write();
+  Swap_DEtaOff_TowerID->Write();
+  Swap_DPhiOff_TowerID->Write();
 
   hRunPxl1->Write();
   hRunPxl2->Write();
@@ -188,6 +217,8 @@ Int_t StPicoTowerTest::Make()
     mOutputFile->Write(0, TObject::kOverwrite);
   }
 
+  hVzAll->Fill(event->primaryVertex().z());
+
   if(!(isGoodEvent()))   // minBias trigger + vertex cuts
   {
     return kStOK;
@@ -195,6 +226,7 @@ Int_t StPicoTowerTest::Make()
 
   StThreeVectorF pVtx(event->primaryVertex().x(), event->primaryVertex().y(), event->primaryVertex().z());
   vtxr->Fill(pVtx.x(),pVtx.y());
+  hVz->Fill(pVtx.z());
 
   // ---- per-run caches (function-local statics: one maker instance per process) ----
   // Run-index lookup and BEMC pedestals only change when the run changes, so they are
@@ -221,6 +253,10 @@ Int_t StPicoTowerTest::Make()
   // Tower coefficients for the different runs, parameters are saved in BemcNewCalib.h
   const Double_t *TowerCoeff = (runId <= 15094020) ? CPre : CLowMidHigh;
 
+  // towers with E > kSwapEmin for the swapped-tower check (position seen from the vertex)
+  std::vector<int> swapTow;
+  std::vector<StThreeVectorF> swapPos;
+
   // loop over towers
   for (int iTow = 0; iTow < 4800; iTow++){
     StPicoBTowHit *towHit = picoDst->btowHit(iTow);
@@ -240,10 +276,48 @@ Int_t StPicoTowerTest::Make()
     // Eta corrected for the vertex position (tabulated eta is w.r.t. TPC centre)
     StThreeVectorF towerPosition = mEmcPosition->getPosFromVertex(pVtx, realtowID);
     const double E_T = energy/cosh(towerPosition.pseudoRapidity());
+    if (energy > kSwapEmin) { swapTow.push_back(realtowID); swapPos.push_back(towerPosition); }
     if (E_T > 0.2){
       MapTower_RunID_NHits_TowerID->Fill(runIdx, iTow);
       MapTower_RunID_Energy_TowerID_energy->Fill(runIdx, iTow, energy);
       MapTower_RunID_Energy_TowerID->Fill(runIdx, iTow, E_T);
+    }
+  }
+
+  // ---- swapped-tower check: closest high-pT track to every tower with E > kSwapEmin ----
+  if (!swapTow.empty()) {
+    // 'auto': the helix / vector types differ between StPicoEvent versions (StPhysicalHelixD + StThreeVector
+    // in older libraries, StPicoPhysicsHelix + TVector3 in newer ones); both provide pathLength(r), at(s), x(), y(), z()
+    std::vector<double> trkEta, trkPhi;
+    for (unsigned int k = 0; k < picoDst->numberOfTracks(); ++k) {
+      StPicoTrack* trk = picoDst->track(k);
+      if (!trk || trk->gPt() < kSwapPtMin || trk->nHitsFit() < 15) continue;
+      const auto o = trk->origin();                              // point of closest approach to the primary vertex
+      const double dcaX = o.x() - pVtx.x(), dcaY = o.y() - pVtx.y(), dcaZ = o.z() - pVtx.z();
+      if (dcaX*dcaX + dcaY*dcaY + dcaZ*dcaZ > 9.) continue;      // global DCA < 3 cm
+      const auto helix = trk->helix(event->bField());
+      const std::pair<double, double> s = helix.pathLength(kSwapRadius);
+      const double sl = (s.first > 0.) ? s.first : s.second;
+      if (!(sl > 0. && sl < 1000.)) continue;                    // does not reach the BEMC radius
+      const auto x = helix.at(sl);
+      const TVector3 d(x.x() - pVtx.x(), x.y() - pVtx.y(), x.z() - pVtx.z());   // seen from the vertex, like getPosFromVertex
+      trkEta.push_back(d.Eta());  trkPhi.push_back(d.Phi());
+    }
+    for (size_t i = 0; i < swapTow.size() && !trkEta.empty(); ++i) {
+      const double tEta = swapPos[i].pseudoRapidity(), tPhi = swapPos[i].phi();
+      double best = kSwapMaxDR, de = 0., dp = 0.;
+      bool found = false;
+      for (size_t j = 0; j < trkEta.size(); ++j) {
+        const double e = trkEta[j] - tEta, p = TVector2::Phi_mpi_pi(trkPhi[j] - tPhi);
+        if (sqrt(e*e + p*p) < best) { best = sqrt(e*e + p*p); de = e; dp = p; found = true; }
+      }
+      if (!found) continue;
+      const int t0 = swapTow[i] - 1;                             // value t-1 -> bin t (soft ID), as in MapTower_*
+      MapSwap_RunID_NAll_TowerID->Fill(runIdx, t0);
+      if (fabs(de) < kSwapMatchCut && fabs(dp) < kSwapMatchCut) MapSwap_RunID_NMatch_TowerID->Fill(runIdx, t0);
+      else { Swap_DEtaOff_TowerID->Fill(t0, de);  Swap_DPhiOff_TowerID->Fill(t0, dp); }
+      Swap_DEta_TowerID->Fill(t0, de);
+      Swap_DPhi_TowerID->Fill(t0, dp);
     }
   }
 
